@@ -68,7 +68,7 @@ export function recall(
       results = rows;
     }
   } catch {
-    // FTS parse error — fall back to LIKE search
+    // FTS parse error, fall back to LIKE search
   }
 
   // Fallback: plain LIKE search if FTS returned nothing

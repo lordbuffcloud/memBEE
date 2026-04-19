@@ -1,7 +1,7 @@
 {
   "name": "membee",
   "version": "0.1.0",
-  "description": "BYOC auto-improving AI memory — your hive, any AI",
+  "description": "BYOC auto-improving AI memory. Your hive, any AI.",
   "scripts": {
     "dev": "bun run server.ts",
     "start": "bun run server.ts",

@@ -1,4 +1,4 @@
-# memBEE — Your Hive, Any AI
+# memBEE: Your Hive, Any AI
 
 BYOC (Bring Your Own Context) auto-improving AI memory. Portable, self-hosted, write-side reasoning.
 
@@ -12,7 +12,7 @@ BYOC (Bring Your Own Context) auto-improving AI memory. Portable, self-hosted, w
 | **Nectar** | Raw input before processing |
 | **Workers** | Background processes (contradiction detector, decay engine) |
 | **Queen** | User intent model (preferences table) |
-| **Drone** | The hiveMIND MCP server — interfaces with any AI |
+| **Drone** | The hiveMIND MCP server, interfaces with any AI |
 | **hiveMIND** | The MCP server name (`bee_recall`, `bee_remember`, etc.) |
 
 ## Quick Start
@@ -87,28 +87,28 @@ Compatible with: ChatGPT memory export (adapt format), Claude markdown memories 
 
 ```
 memBEE/
-  db.ts              — SQLite WAL, FTS5, all schemas
-  server.ts          — Hono HTTP server (port 8082)
+  db.ts              SQLite WAL, FTS5, all schemas
+  server.ts          Hono HTTP server (port 8082)
   lib/
-    recall.ts        — FTS5 search + LIKE fallback + access telemetry
-    write.ts         — Contradiction detection, dedup, confidence scoring
-    improve.ts       — Weekly: stale culling, decay, promotion, auto-resolve
+    recall.ts        FTS5 search + LIKE fallback + access telemetry
+    write.ts         Contradiction detection, dedup, confidence scoring
+    improve.ts       Weekly: stale culling, decay, promotion, auto-resolve
   mcp/
-    index.ts         — hiveMIND stdio JSON-RPC 2.0 MCP server
+    index.ts         hiveMIND stdio JSON-RPC 2.0 MCP server
   crons/
-    improve.ts       — Runs improvement cycle (schedule via cron/systemd)
+    improve.ts       Runs improvement cycle (schedule via cron/systemd)
   data/
-    membee.db        — Your hive (SQLite)
+    membee.db        Your hive (SQLite)
 ```
 
 ## Self-Improvement Loop
 
 Runs weekly via `bun run improve`:
 
-1. **Confidence decay** — cells not accessed in 7+ days lose 0.01/week
-2. **Stale culling** — cells with 0 access, confidence < 0.2, and 90+ days old are soft-deleted
-3. **Significance promotion** — cells accessed 10+ times get +0.1 confidence bump
-4. **Auto contradiction resolution** — contradictions pending 14+ days resolved by access count
+1. **Confidence decay.** Cells not accessed in 7+ days lose 0.01/week.
+2. **Stale culling.** Cells with 0 access, confidence < 0.2, and 90+ days old are soft-deleted.
+3. **Significance promotion.** Cells accessed 10+ times get a +0.1 confidence bump.
+4. **Auto contradiction resolution.** Contradictions pending 14+ days resolved by access count.
 
 ## Competitive Position
 
@@ -120,4 +120,4 @@ Runs weekly via `bun run improve`:
 
 ---
 
-Port: 8082 | Part of CK42X infrastructure | MIT License
+Port: 8082. Part of CK42X infrastructure. MIT License.
