@@ -1,0 +1,26 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - heading "memBEE" [level=1] [ref=e3]
+    - generic [ref=e4]: hiveMIND Dashboard
+  - generic [ref=e5]:
+    - generic [ref=e6]:
+      - generic [ref=e7]: "1"
+      - generic [ref=e8]: Active Cells
+    - generic [ref=e9]:
+      - generic [ref=e10]: "1"
+      - generic [ref=e11]: Total Cells
+    - generic [ref=e12]:
+      - generic [ref=e13]: "0.90"
+      - generic [ref=e14]: Avg Confidence
+    - generic [ref=e15]:
+      - generic [ref=e16]: "0"
+      - generic [ref=e17]: Pending Contradictions
+  - heading "Remember" [level=2] [ref=e19]
+  - generic [ref=e20]:
+    - textbox "Enter a fact or memory to store..." [ref=e21]
+    - button "Store in Hive" [ref=e22] [cursor=pointer]
+  - generic [ref=e23]:
+    - heading "Recall" [level=2] [ref=e24]
+    - generic [ref=e25]:
+      - textbox "Search memories..." [ref=e26]
+      - button "Search" [ref=e27] [cursor=pointer]
