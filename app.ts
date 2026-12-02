@@ -199,6 +199,17 @@ app.post("/api/contradictions/:id/resolve", async (c) => {
 
 // ── Dashboard UI ──────────────────────────────────────────────────────────
 
+/* WHY: a hosted copy needs to say what it is and that it forgets, or it reads as a broken product. */
+const DEMO_BANNER = process.env.VERCEL
+  ? `<div class="banner">
+  <strong>Live preview.</strong> This is memBEE running on a real serverless function with a real SQLite hive.
+  The filesystem is wiped on cold start, so what you store here is temporary. Store a fact, then search it,
+  then store a contradicting one and watch the write path flag it.
+  <a href="https://github.com/lordbuffcloud/memBEE">Install your own</a> or
+  <a href="https://www.ck42x.com/membee">read the product page</a>.
+</div>`
+  : "";
+
 const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -229,6 +240,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   .remember-form textarea { width: 100%; background: #111; border: 1px solid #333; color: #e8e8e8; padding: 0.75rem; border-radius: 6px; font-size: 0.9rem; min-height: 80px; resize: vertical; font-family: inherit; }
   .remember-form button { margin-top: 0.5rem; background: #f5a623; color: #000; border: none; padding: 0.5rem 1.5rem; border-radius: 6px; cursor: pointer; font-weight: bold; }
   .remember-form .result { margin-top: 0.5rem; font-size: 0.8rem; color: #888; }
+  .banner { background: #2a2000; border-bottom: 1px solid #4a3800; color: #e8d9a8; font-size: 0.85rem; line-height: 1.5; padding: 0.85rem 2rem; }
+  .banner a { color: #f5a623; }
+  .empty { color: #777; font-size: 0.85rem; padding: 1rem 0; }
   .tag { display: inline-block; background: #2a2000; color: #f5a623; border-radius: 4px; padding: 0.1rem 0.4rem; font-size: 0.7rem; margin-right: 0.25rem; }
 </style>
 </head>
@@ -237,10 +251,11 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   <h1>memBEE</h1>
   <span>hiveMIND Dashboard</span>
 </header>
+${DEMO_BANNER}
 
 <div class="grid" id="stats">
-  <div class="stat"><div class="val" id="s-active">...</div><div class="lbl">Active Cells</div></div>
-  <div class="stat"><div class="val" id="s-total">...</div><div class="lbl">Total Cells</div></div>
+  <div class="stat"><div class="val" id="s-active">...</div><div class="lbl" id="l-active">Active Cells</div></div>
+  <div class="stat"><div class="val" id="s-total">...</div><div class="lbl" id="l-total">Total Cells</div></div>
   <div class="stat"><div class="val" id="s-conf">...</div><div class="lbl">Avg Confidence</div></div>
   <div class="stat"><div class="val" id="s-contra">...</div><div class="lbl">Pending Contradictions</div></div>
 </div>
@@ -260,16 +275,31 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <input id="search" type="text" placeholder="Search memories..." onkeydown="if(event.key==='Enter')doSearch()">
     <button onclick="doSearch()">Search</button>
   </div>
-  <div class="results" id="results"></div>
+  <div class="results" id="results"><div class="empty">Loading hive...</div></div>
 </div>
 
 <script>
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+
 async function loadStats() {
   const r = await fetch('/api/status').then(r => r.json());
   document.getElementById('s-active').textContent = r.active_cells;
   document.getElementById('s-total').textContent = r.total_cells;
   document.getElementById('s-conf').textContent = (r.avg_confidence || 0).toFixed(2);
   document.getElementById('s-contra').textContent = r.pending_contradictions;
+  document.getElementById('l-active').textContent = r.active_cells === 1 ? 'Active Cell' : 'Active Cells';
+  document.getElementById('l-total').textContent = r.total_cells === 1 ? 'Total Cell' : 'Total Cells';
+}
+
+function renderCells(cells) {
+  const el = document.getElementById('results');
+  if (!cells.length) { el.innerHTML = '<div class="empty">Nothing in the hive yet. Store a fact above.</div>'; return; }
+  el.innerHTML = cells.map(c => '<div class="cell"><div class="content">' + esc(c.content) + '</div><div class="meta"><span class="conf">' + c.confidence + '</span><span>' + esc(c.source_ai) + '</span><span>' + esc(c.created_at) + '</span></div></div>').join('');
+}
+
+async function loadRecent() {
+  const data = await fetch('/api/cells?limit=10').then(r => r.json());
+  renderCells(data.cells || []);
 }
 
 async function doSearch() {
@@ -306,11 +336,11 @@ async function submitMemory() {
     resultEl.textContent = r.ok
       ? (r.action === 'duplicate' ? 'Already stored (' + r.id + ')' : 'Stored: ' + r.id + (r.action === 'contradiction_flagged' ? ' [contradiction flagged]' : ''))
       : 'Error: ' + r.error;
-    if (r.ok && r.action !== 'duplicate') { document.getElementById('mem-input').value = ''; loadStats(); }
+    if (r.ok && r.action !== 'duplicate') { document.getElementById('mem-input').value = ''; loadStats().then(loadRecent); }
   } catch (e) { resultEl.textContent = 'Error: ' + e.message; }
 }
 
-loadStats();
+loadStats().then(loadRecent);
 </script>
 </body>
 </html>`;
