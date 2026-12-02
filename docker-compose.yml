@@ -1,0 +1,17 @@
+services:
+  membee:
+    build: .
+    image: membee:0.1.0
+    container_name: membee
+    ports:
+      - "127.0.0.1:8082:8082"
+    volumes:
+      - membee-data:/data
+    environment:
+      MEMBEE_LLM_BASE_URL: ${MEMBEE_LLM_BASE_URL:-}
+      MEMBEE_LLM_MODEL: ${MEMBEE_LLM_MODEL:-}
+      MEMBEE_LLM_API_KEY: ${MEMBEE_LLM_API_KEY:-}
+    restart: unless-stopped
+
+volumes:
+  membee-data:

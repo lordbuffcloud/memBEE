@@ -1,12 +1,38 @@
 {
   "name": "membee",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "BYOC auto-improving AI memory. Your hive, any AI.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lordbuffcloud/memBEE.git"
+  },
+  "homepage": "https://www.ck42x.com/membee",
+  "keywords": [
+    "ai-memory",
+    "mcp",
+    "sqlite",
+    "byoc",
+    "local-first",
+    "claude",
+    "cursor"
+  ],
+  "engines": {
+    "bun": ">=1.1"
+  },
   "scripts": {
     "dev": "bun run server.ts",
     "start": "bun run server.ts",
     "mcp": "bun run mcp/index.ts",
-    "improve": "bun run crons/improve.ts"
+    "mcp:config": "bun run scripts/mcp-config.ts",
+    "improve": "bun run crons/improve.ts",
+    "test": "bun test",
+    "smoke": "bun run scripts/smoke.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
   },
   "dependencies": {
     "hono": "^4.0.0"

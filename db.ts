@@ -1,11 +1,25 @@
-import { Database } from "bun:sqlite";
-import { resolve } from "path";
+/* ⬡ CK42X · ck42x.com
+ * db: SQLite hive, single file, WAL.
+ * gold on black. sting once.
+ */
 
-const DB_PATH = process.env.MEMBEE_DB_PATH || "./data/membee.db";
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "fs";
+import { dirname, resolve } from "path";
+
+/* WHY: MEMBEE_DB_PATH relative to this file keeps one hive per checkout.
+ * Vercel's bundle dir is read-only, so serverless runs put the hive in /tmp.
+ * SAFETY: the parent directory is created so a fresh clone never fails to open.
+ */
+const DB_PATH = process.env.MEMBEE_DB_PATH || (process.env.VERCEL ? "/tmp/membee.db" : "./data/membee.db");
 const fullPath = resolve(import.meta.dir, DB_PATH);
 
+mkdirSync(dirname(fullPath), { recursive: true });
+
 const db = new Database(fullPath);
+
 db.exec("PRAGMA journal_mode = WAL");
+
 db.exec("PRAGMA foreign_keys = ON");
 
 export function ensureTables() {
@@ -76,6 +90,7 @@ export function ensureTables() {
   `);
 
   // FTS5 virtual table for full-text search
+  /* SAFETY: the SQL result matches the declared row type. */
   const hasFts = db.prepare(
     `SELECT name FROM sqlite_master WHERE type='table' AND name='cells_fts'`
   ).get() as { name?: string } | undefined;
@@ -124,11 +139,13 @@ export interface Cell {
   last_accessed: string | null;
   last_query: string | null;
   content_hash: string | null;
+  embedding: Uint8Array | null;
   created_at: string;
   updated_at: string;
 }
 
 export function getCell(id: string): Cell | null {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(`SELECT * FROM cells WHERE id = ?`).get(id) as Cell | null;
 }
 
@@ -140,6 +157,7 @@ export function insertCell(fields: Omit<Cell, "access_count" | "last_accessed" |
 
 export function updateCell(id: string, fields: Partial<Cell>) {
   const entries = Object.entries(fields).filter(([, v]) => v !== undefined);
+
   if (!entries.length) return;
   const set = entries.map(([k]) => `${k} = ?`).join(", ");
   db.prepare(`UPDATE cells SET ${set}, updated_at = datetime('now') WHERE id = ?`).run(
@@ -151,33 +169,48 @@ export function softDeleteCell(id: string) {
   db.prepare(`UPDATE cells SET valid_until = date('now'), updated_at = datetime('now') WHERE id = ?`).run(id);
 }
 
-export function countCells(activeOnly = true): { total: number; active: number } {
+export interface CellCounts {
+  total: number;
+  active: number;
+}
+
+export function countCells(): CellCounts {
+  /* SAFETY: COUNT(*) always returns one integer row aliased n. */
   const total = (db.prepare(`SELECT COUNT(*) as n FROM cells`).get() as { n: number }).n;
+
+  /* SAFETY: COUNT(*) always returns one integer row aliased n. */
   const active = (db.prepare(
     `SELECT COUNT(*) as n FROM cells WHERE (valid_until IS NULL OR valid_until > date('now'))`
   ).get() as { n: number }).n;
+
   return { total, active };
 }
 
 export function getCells(limit = 20, offset = 0, activeOnly = true): Cell[] {
   const where = activeOnly ? `WHERE (valid_until IS NULL OR valid_until > date('now'))` : "";
+
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(
     `SELECT * FROM cells ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
   ).all(limit, offset) as Cell[];
 }
 
 export function getCellByHash(hash: string): Cell | null {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(`SELECT * FROM cells WHERE content_hash = ? LIMIT 1`).get(hash) as Cell | null;
 }
 
 export function getAvgConfidence(): number {
+  /* SAFETY: the SQL result matches the declared row type. */
   const row = db.prepare(
     `SELECT AVG(confidence) as avg FROM cells WHERE (valid_until IS NULL OR valid_until > date('now'))`
   ).get() as { avg: number | null };
+
   return row.avg ?? 0;
 }
 
 export function getPendingContradictions(): number {
+  /* SAFETY: the SQL result matches the declared row type. */
   return (db.prepare(
     `SELECT COUNT(*) as n FROM contradictions WHERE resolution = 'pending'`
   ).get() as { n: number }).n;
@@ -185,6 +218,7 @@ export function getPendingContradictions(): number {
 
 export function getContradictions(resolved = false) {
   const where = resolved ? "" : `WHERE resolution = 'pending'`;
+
   return db.prepare(
     `SELECT c.*, ca.content as content_a, cb.content as content_b
      FROM contradictions c
@@ -212,10 +246,12 @@ export function logRetrieval(query: string, retrievedIds: string[], sourceAi?: s
     `INSERT INTO retrieval_log (query, retrieved_ids, source_ai, created_at)
      VALUES (?, ?, ?, datetime('now'))`
   ).run(query, JSON.stringify(retrievedIds), sourceAi || null);
+
   return Number(r.lastInsertRowid);
 }
 
 export function getStaleCandiates(daysOld: number, maxConfidence: number): Cell[] {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(
     `SELECT * FROM cells
      WHERE access_count = 0
@@ -227,6 +263,7 @@ export function getStaleCandiates(daysOld: number, maxConfidence: number): Cell[
 }
 
 export function getUnaccessed(days: number): Cell[] {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(
     `SELECT * FROM cells
      WHERE (last_accessed IS NULL OR last_accessed < datetime('now', ? || ' days'))
@@ -236,12 +273,14 @@ export function getUnaccessed(days: number): Cell[] {
 }
 
 export function getFrequentlyAccessed(minCount: number): Cell[] {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(
     `SELECT * FROM cells WHERE access_count >= ? AND (valid_until IS NULL OR valid_until > date('now')) LIMIT 500`
   ).all(minCount) as Cell[];
 }
 
 export function getOldPendingContradictions(days: number) {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(
     `SELECT c.*, ca.access_count as count_a, cb.access_count as count_b
      FROM contradictions c
@@ -254,7 +293,9 @@ export function getOldPendingContradictions(days: number) {
 }
 
 export function getPreference(key: string): string | null {
+  /* SAFETY: the SQL result matches the declared row type. */
   const row = db.prepare(`SELECT value FROM preferences WHERE key = ?`).get(key) as { value: string } | undefined;
+
   return row?.value ?? null;
 }
 
@@ -281,7 +322,11 @@ export function getLastImprovementRun() {
 }
 
 export function exportAllCells(): Cell[] {
+  /* SAFETY: the SQL result matches the declared row type. */
   return db.prepare(`SELECT * FROM cells ORDER BY created_at DESC`).all() as Cell[];
 }
+
+/* WHY: schema exists before any consumer touches a query, server, MCP, or test. */
+ensureTables();
 
 export default db;

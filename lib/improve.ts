@@ -1,6 +1,6 @@
-import { inference } from "/home/x3y5x/.claude/PAI/Tools/Inference.ts";
+import { inference } from "./inference";
 import db, {
-  Cell,
+  type Cell,
   countCells,
   getAvgConfidence,
   getOldPendingContradictions,
@@ -40,40 +40,49 @@ function decayConfidence(cells: Cell[]): number {
   for (const cell of cells) {
     const lastSeen = cell.last_accessed || cell.created_at;
     const daysSince = Math.floor((now - new Date(lastSeen).getTime()) / 86400000);
+
     if (daysSince < 7) continue;
 
     const decay = DECAY_RATE * Math.floor(daysSince / 7);
     const newConf = Math.max(0.05, cell.confidence - decay);
+
     if (newConf < cell.confidence) {
       updateCell(cell.id, { confidence: newConf });
       decayed++;
     }
   }
+
   return decayed;
 }
 
 function cullStale(cells: Cell[]): number {
   let culled = 0;
+
   for (const cell of cells) {
     softDeleteCell(cell.id);
     culled++;
   }
+
   return culled;
 }
 
 function promoteSignificant(cells: Cell[]): number {
   let promoted = 0;
+
   for (const cell of cells) {
     const newConf = Math.min(1.0, cell.confidence + SIGNIFICANCE_BUMP);
+
     if (newConf > cell.confidence) {
       updateCell(cell.id, { confidence: newConf });
       promoted++;
     }
   }
+
   return promoted;
 }
 
 async function autoResolveContradictions(): Promise<number> {
+  /* SAFETY: the SQL result matches the declared row type. */
   const pending = getOldPendingContradictions(CONTRADICTION_STALE_DAYS) as Array<{
     id: number;
     cell_a: string;
@@ -83,16 +92,19 @@ async function autoResolveContradictions(): Promise<number> {
   }>;
 
   let resolved = 0;
+
   for (const row of pending) {
     const preferA = row.count_a >= row.count_b;
     const loser = preferA ? row.cell_b : row.cell_a;
     const resolution = `auto_resolved:prefer_${preferA ? "a" : "b"}_by_access`;
+
     try {
       resolveContradiction(row.id, resolution);
       softDeleteCell(loser);
       resolved++;
     } catch { /* skip if already resolved */ }
   }
+
   return resolved;
 }
 
@@ -104,6 +116,7 @@ Write 2 sentences max. Plain text. Focus on health trend.`;
   const result = await inference({
     systemPrompt: "You write brief, factual system health summaries.",
     userPrompt: prompt,
+    task: "summarize",
     level: "fast",
     timeout: 10000,
   });
@@ -119,6 +132,7 @@ export async function runImprovementCycle(): Promise<ImprovementReport> {
   const stale = getStaleCandiates(CULL_DAYS, CULL_MAX_CONFIDENCE);
   const significant = getFrequentlyAccessed(SIGNIFICANCE_MIN_ACCESS);
 
+  /* SAFETY: the SQL result matches the declared row type. */
   const allCells = db.prepare(
     `SELECT * FROM cells WHERE (valid_until IS NULL OR valid_until > date('now')) LIMIT 5000`
   ).all() as Cell[];
@@ -128,6 +142,7 @@ export async function runImprovementCycle(): Promise<ImprovementReport> {
   const cullCandidates = stale.filter(c =>
     unaccessed.some(u => u.id === c.id)
   );
+
   const cells_culled = cullStale(cullCandidates);
   const significance_promoted = promoteSignificant(significant);
   const contradictions_resolved = await autoResolveContradictions();

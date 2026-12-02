@@ -2,39 +2,89 @@
 
 BYOC (Bring Your Own Context) auto-improving AI memory. Portable, self-hosted, write-side reasoning.
 
-## Bee Metaphor Glossary
+One SQLite file on your machine, one MCP server any AI can talk to. No account, no cloud store, no lock-in.
 
-| Term | Meaning |
-|------|---------|
-| **Hive** | The SQLite database (`data/membee.db`) |
-| **Cells** | Individual memory records |
-| **Honey** | Enriched memories (with metadata, tags, confidence) |
-| **Nectar** | Raw input before processing |
-| **Workers** | Background processes (contradiction detector, decay engine) |
-| **Queen** | User intent model (preferences table) |
-| **Drone** | The hiveMIND MCP server, interfaces with any AI |
-| **hiveMIND** | The MCP server name (`bee_recall`, `bee_remember`, etc.) |
+## Why
 
-## Quick Start
+AI memory is solved on the read path and broken on the write path. Facts arrive conflicting, stale, or unlabeled and get stored anyway. memBEE puts the reasoning at intake instead: duplicate hash checks, contradiction detection against near neighbours, confidence scoring, temporal validity, then tags and summary before a row exists. A weekly cycle culls what rotted and promotes what earned use.
+
+Everything lives in `data/membee.db`. `GET /api/export` hands back the whole hive as BYOC JSON.
+
+## Requirements
+
+- [Bun](https://bun.sh) 1.1 or newer
+- Nothing else. No model is required to run it.
+
+## Install
 
 ```bash
-cd ~/.claude/memBEE
+git clone https://github.com/lordbuffcloud/memBEE.git ~/.membee
+cd ~/.membee
 bun install
-
-# Start HTTP server on port 8082
-bun run dev
-
-# Start MCP stdio server (for Claude Code / Cursor)
-bun run mcp
-
-# Run weekly improvement cycle
-bun run improve
+bun run start
 ```
+
+Open http://127.0.0.1:8082/dashboard. The server binds loopback only unless `MEMBEE_HOST` says otherwise.
+
+Docker instead, hive on a named volume:
+
+```bash
+docker compose up -d
+```
+
+### Connect an AI
+
+```bash
+bun run mcp:config            # print the block
+bun run mcp:config --write    # merge into ~/.claude/.mcp.json
+```
+
+`--write` takes a path if your client keeps its config elsewhere:
+
+```bash
+bun run mcp:config --write ~/.codex/mcp.json
+```
+
+The block, with absolute paths filled in for you:
+
+```json
+{
+  "mcpServers": {
+    "hiveMIND": {
+      "command": "/home/you/.bun/bin/bun",
+      "args": ["run", "/home/you/.membee/mcp/index.ts"]
+    }
+  }
+}
+```
+
+## Model providers
+
+Classification, contradiction checks, and conversation extraction are better with a model. `lib/inference.ts` tries three routes in order and never fails a write because a model is missing.
+
+**1. Any CLI on your machine** (prompt on stdin, reply on stdout):
+
+```bash
+export MEMBEE_INFERENCE_CMD='llm -m claude-sonnet-5'
+```
+
+**2. Any OpenAI-compatible endpoint.** Ollama, LM Studio, OpenRouter, OpenAI, a proxy:
+
+```bash
+export MEMBEE_LLM_BASE_URL=http://127.0.0.1:11434/v1
+export MEMBEE_LLM_MODEL=qwen3:8b
+# export MEMBEE_LLM_API_KEY=sk-...    # only if the endpoint needs one
+```
+
+**3. Heuristics,** used when neither is set: the summary is the first sentence, tags come from frequent words, category is `notes`, confidence 0.6, and contradiction detection stays silent rather than guessing.
+
+Contradiction detection needs route 1 or 2. Without a model, memory still stores, recalls, decays, and exports.
 
 ## HTTP API
 
 | Method | Path | Description |
 |--------|------|-------------|
+| GET | `/api/health` | Liveness and version |
 | GET | `/api/status` | Hive health (cell count, avg confidence, contradictions) |
 | GET | `/api/recall?q=<query>` | Search memories |
 | POST | `/api/intake/memory` | Store a single memory `{content, context?, source_ai?, valid_until?}` |
@@ -46,20 +96,7 @@ bun run improve
 | POST | `/api/contradictions/:id/resolve` | Resolve a contradiction `{resolution}` |
 | GET | `/dashboard` | Browser UI |
 
-## MCP Tools (hiveMIND)
-
-Add to `.mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "hiveMIND": {
-      "command": "bun",
-      "args": ["run", "/home/x3y5x/.claude/memBEE/mcp/index.ts"]
-    }
-  }
-}
-```
+## MCP tools (hiveMIND)
 
 | Tool | Description |
 |------|-------------|
@@ -69,7 +106,46 @@ Add to `.mcp.json`:
 | `bee_update` | Edit an existing memory |
 | `bee_status` | Hive health snapshot |
 
-## BYOC Import/Export Format
+## Weekly improvement
+
+```bash
+bun run improve
+```
+
+Cull stale cells, decay confidence on unused ones, promote hot memories, auto-resolve old contradictions. Schedule it, Mondays at 04:00 for example:
+
+```
+0 4 * * 1 cd $HOME/.membee && /home/you/.bun/bin/bun run improve >> data/improve.log 2>&1
+```
+
+Decay is 0.01/week after 7 days untouched. Culling needs an unaccessed cell under 0.2 confidence and 90 days old. Ten accesses earn +0.1. Contradictions pending 14 days resolve by access count.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `MEMBEE_PORT` | `8082` | HTTP port |
+| `MEMBEE_HOST` | `127.0.0.1` | Bind address; Docker sets `0.0.0.0` |
+| `MEMBEE_DB_PATH` | `./data/membee.db` | Hive file, resolved against the repo |
+| `MEMBEE_INFERENCE_CMD` | unset | CLI provider |
+| `MEMBEE_LLM_BASE_URL` | unset | OpenAI-compatible provider |
+| `MEMBEE_LLM_MODEL` | `llama3.1` | Model for the HTTP provider |
+| `MEMBEE_LLM_API_KEY` | unset | Bearer token for the HTTP provider |
+
+## Security notes
+
+- No auth on the HTTP surface. The loopback bind is the boundary; put a reverse proxy in front before exposing it.
+- The dashboard injects stored content into HTML. Review rendered cells for content you did not write.
+- `data/` is gitignored. Back up with `GET /api/export`, or copy `data/membee.db` with the server stopped.
+
+## Test
+
+```bash
+bun test        # provider order and fallback behaviour
+bun run smoke   # boots a throwaway hive, exercises every public route
+```
+
+## BYOC import format
 
 ```json
 [
@@ -81,43 +157,46 @@ Add to `.mcp.json`:
 ]
 ```
 
-Compatible with: ChatGPT memory export (adapt format), Claude markdown memories (one fact per line).
+ChatGPT memory exports and Claude markdown memories (one fact per line) adapt with light editing.
+
+## Bee metaphor glossary
+
+| Term | Meaning |
+|------|---------|
+| **Hive** | The SQLite database (`data/membee.db`) |
+| **Cells** | Individual memory records |
+| **Honey** | Enriched memories (metadata, tags, confidence) |
+| **Nectar** | Raw input before processing |
+| **Workers** | Background processes (contradiction detector, decay engine) |
+| **Queen** | User intent model (preferences table) |
+| **Drone** | hiveMIND, the MCP interface AIs talk to |
+| **hiveMIND** | The MCP server name (`bee_recall`, `bee_remember`, ...) |
 
 ## Architecture
 
 ```
 memBEE/
-  db.ts              SQLite WAL, FTS5, all schemas
-  server.ts          Hono HTTP server (port 8082)
-  lib/
-    recall.ts        FTS5 search + LIKE fallback + access telemetry
-    write.ts         Contradiction detection, dedup, confidence scoring
-    improve.ts       Weekly: stale culling, decay, promotion, auto-resolve
-  mcp/
-    index.ts         hiveMIND stdio JSON-RPC 2.0 MCP server
-  crons/
-    improve.ts       Runs improvement cycle (schedule via cron/systemd)
-  data/
-    membee.db        Your hive (SQLite)
+  db.ts               SQLite WAL, FTS5 index + triggers, queries
+  server.ts           Hono HTTP surface + dashboard
+  lib/inference.ts    provider chain with heuristic fallback
+  lib/write.ts        intake, hashing, contradiction checks
+  lib/recall.ts       FTS5 search, LIKE fallback, access telemetry
+  lib/improve.ts      weekly cull / decay / promote cycle
+  mcp/index.ts        hiveMIND stdio MCP server
+  crons/improve.ts    cron entry point
+  scripts/            mcp-config, smoke
 ```
 
-## Self-Improvement Loop
+## Competitive position
 
-Runs weekly via `bun run improve`:
-
-1. **Confidence decay.** Cells not accessed in 7+ days lose 0.01/week.
-2. **Stale culling.** Cells with 0 access, confidence < 0.2, and 90+ days old are soft-deleted.
-3. **Significance promotion.** Cells accessed 10+ times get a +0.1 confidence bump.
-4. **Auto contradiction resolution.** Contradictions pending 14+ days resolved by access count.
-
-## Competitive Position
-
-| System | LongMemEval | Portability | Write-Side |
-|--------|------------|-------------|------------|
+| System | LongMemEval | Portability | Write-side |
+|--------|-------------|-------------|------------|
 | Mem0 | 49% | API lock-in | None |
 | Zep | 63.8% | Neo4j required | Temporal only |
-| **memBEE** | Target: 75%+ | Your SQLite | Full reasoning |
+| **memBEE** | target 75%+ | your SQLite | full reasoning |
 
----
+LongMemEval is a target until this repo ships its own harness and run.
 
-Port: 8082. Part of CK42X infrastructure. MIT License.
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,15 @@
+# dependencies
+node_modules/
+
+# local hive files (WAL included)
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# local env
+.env
+.env.local
+
+# playwright scratch
+.playwright-cli/
+.vercel

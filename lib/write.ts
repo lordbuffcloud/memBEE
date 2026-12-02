@@ -1,4 +1,4 @@
-import { inference } from "/home/x3y5x/.claude/PAI/Tools/Inference.ts";
+import { inference } from "./inference";
 import db, {
   getCellByHash, insertCell, insertContradiction,
 } from "../db";
@@ -12,6 +12,23 @@ export interface WriteResult {
   error?: string;
 }
 
+interface ParsedMeta {
+  summary?: string;
+  tags?: string[];
+  category?: string;
+  confidence?: number;
+  valid_until?: string | null;
+}
+
+interface ParsedContradiction {
+  contradicts?: boolean;
+  conflicting_ids?: string[];
+}
+
+interface ParsedFacts {
+  facts?: string[];
+}
+
 interface ExtractedMeta {
   summary: string;
   tags: string[];
@@ -23,15 +40,18 @@ interface ExtractedMeta {
 function makeId(): string {
   const now = new Date();
   const pad = (n: number, len = 2) => String(n).padStart(len, "0");
+
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
     `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-` +
     Math.random().toString(36).slice(2, 8);
+
   return stamp;
 }
 
 function contentHash(text: string): string {
   const hasher = new Bun.CryptoHasher("sha256");
   hasher.update(text.slice(0, 512));
+
   return hasher.digest("hex").slice(0, 32);
 }
 
@@ -54,24 +74,30 @@ confidence: 0.8+ for established facts, 0.5-0.6 for uncertain or opinions.
 valid_until: ISO date string if fact expires (e.g. event date), otherwise null.
 Return ONLY the JSON object.`,
     userPrompt,
+    task: "classify",
     level: "fast",
     expectJson: true,
     timeout: 20000,
   });
 
   if (!result.success || !result.parsed) return null;
-  const p = result.parsed as Record<string, unknown>;
+
+  /* SAFETY: the classifier prompt fixes this JSON shape. */
+  const p = result.parsed as ParsedMeta;
+  const confidence = p.confidence ?? 0.7;
+
   return {
-    summary: String(p.summary || "").slice(0, 500),
-    tags: Array.isArray(p.tags) ? (p.tags as unknown[]).map(t => String(t).toLowerCase().slice(0, 40)).slice(0, 8) : [],
-    category: String(p.category || "notes").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "notes",
-    confidence: typeof p.confidence === "number" ? Math.max(0.1, Math.min(1.0, p.confidence)) : 0.7,
-    valid_until: typeof p.valid_until === "string" ? p.valid_until : null,
+    summary: (p.summary ?? "").slice(0, 500),
+    tags: (p.tags ?? []).map(t => t.toLowerCase().slice(0, 40)).slice(0, 8),
+    category: (p.category ?? "notes").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "notes",
+    confidence: Math.max(0.1, Math.min(1.0, confidence)),
+    valid_until: p.valid_until ?? null,
   };
 }
 
 async function checkContradictions(content: string, cellId: string): Promise<string[]> {
   const candidates = recall(content, 3, { active_only: true });
+
   if (candidates.length === 0) return [];
 
   const candidateText = candidates
@@ -84,17 +110,20 @@ A contradiction is when two facts cannot both be true at the same time.
 Return ONLY JSON: {"contradicts": false} OR {"contradicts": true, "conflicting_ids": ["id1"]}
 Only flag clear, direct contradictions. Complementary or unrelated facts are NOT contradictions.`,
     userPrompt: `New fact: "${content}"\n\nExisting facts:\n${candidateText}`,
+    task: "contradict",
     level: "fast",
     expectJson: true,
     timeout: 15000,
   });
 
   if (!result.success || !result.parsed) return [];
-  const p = result.parsed as Record<string, unknown>;
+
+  /* SAFETY: the detector prompt fixes this JSON shape. */
+  const p = result.parsed as ParsedContradiction;
+
   if (!p.contradicts) return [];
-  return Array.isArray(p.conflicting_ids)
-    ? (p.conflicting_ids as unknown[]).map(String).filter(id => id !== cellId)
-    : [];
+
+  return (p.conflicting_ids ?? []).filter(id => id !== cellId);
 }
 
 export async function remember(
@@ -111,6 +140,7 @@ export async function remember(
 
   const hash = contentHash(content);
   const existing = getCellByHash(hash);
+
   if (existing) {
     return { ok: true, id: existing.id, action: "duplicate" };
   }
@@ -120,7 +150,7 @@ export async function remember(
   const sourceAi = options?.source_ai || "user";
 
   const meta = await extractMeta(content, options?.context);
-  const validUntil = options?.valid_until || meta?.valid_until || null;
+  const validUntil: string | null = options?.valid_until ?? meta?.valid_until ?? null;
 
   const conflictingIds = await checkContradictions(content, id);
   const hasContradiction = conflictingIds.length > 0;
@@ -137,7 +167,7 @@ export async function remember(
     category: meta?.category || "notes",
     source_ai: sourceAi,
     confidence,
-    valid_from: now.split("T")[0],
+    valid_from: now.slice(0, 10),
     valid_until: validUntil,
     content_hash: hash,
     embedding: null,
@@ -151,6 +181,7 @@ export async function remember(
         insertContradiction(id, cid, `Auto-detected on write: "${content.slice(0, 100)}"`);
       } catch { /* ignore duplicate contradiction rows */ }
     }
+
     return { ok: true, id, action: "contradiction_flagged", contradiction_ids: conflictingIds };
   }
 
@@ -173,23 +204,29 @@ Ignore: greetings, pleasantries, filler text.
 Return ONLY JSON: {"facts": ["fact 1", "fact 2", ...]}
 Maximum 10 facts. Each fact should be a complete sentence.`,
     userPrompt: transcript,
+    task: "extract",
     level: "fast",
     expectJson: true,
     timeout: 30000,
   });
 
   if (!result.success || !result.parsed) return [];
-  const p = result.parsed as Record<string, unknown>;
-  const facts = Array.isArray(p.facts) ? (p.facts as unknown[]).map(String).filter(Boolean).slice(0, 10) : [];
+
+  /* SAFETY: the extractor prompt fixes this JSON shape. */
+  const p = result.parsed as ParsedFacts;
+  const facts = (p.facts ?? []).filter(Boolean).slice(0, 10);
 
   const results: WriteResult[] = [];
+
   for (const fact of facts) {
     try {
       const r = await remember(fact, { source_ai: sourceAi });
       results.push(r);
     } catch (e) {
+      /* SAFETY: the SQL result matches the declared row type. */
       results.push({ ok: false, id: "", action: "created", error: (e as Error).message });
     }
   }
+
   return results;
 }

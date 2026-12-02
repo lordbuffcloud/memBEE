@@ -1,6 +1,7 @@
 import { ensureTables, countCells, getAvgConfidence, getPendingContradictions, getCell, softDeleteCell, updateCell } from "../db";
 import { recall } from "../lib/recall";
 import { remember } from "../lib/write";
+import pkg from "../package.json";
 
 ensureTables();
 
@@ -162,7 +163,7 @@ async function handleRequest(req: MCPRequest): Promise<MCPResponse> {
       return ok(id, {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "hiveMIND", version: "0.1.0" },
+        serverInfo: { name: "hiveMIND", version: pkg.version },
       });
 
     case "tools/list":
